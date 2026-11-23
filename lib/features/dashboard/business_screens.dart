@@ -12,6 +12,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/data/local_financial_store.dart';
 import '../../core/localization/app_localizations.dart';
 import '../../core/models/financial_transaction.dart';
+import '../../core/premium/premium_config.dart';
+import '../../core/premium/premium_service.dart';
+import '../premium/premium_screen.dart';
 
 const _emailChannel = MethodChannel('com.metacrafts.smartmanager/email');
 
@@ -211,11 +214,69 @@ class _ReportsScreenState extends State<ReportsScreen> {
   DateTime _end = DateTime.now();
   List<FinancialTransaction> _transactions = [];
   bool _loading = true;
+  late PremiumService _premium;
+  bool _premiumAttached = false;
 
   @override
   void initState() {
     super.initState();
     _load();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_premiumAttached) return;
+    _premiumAttached = true;
+    _premium = PremiumScope.of(context);
+    _premium.addListener(_onPremiumChanged);
+  }
+
+  void _onPremiumChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    if (_premiumAttached) _premium.removeListener(_onPremiumChanged);
+    super.dispose();
+  }
+
+  /// All report outputs (print, share, email) go through this gate.
+  Future<void> _withQuota(Future<void> Function() action) async {
+    final allowed = await _premium.consumeReportQuota();
+    if (!allowed) {
+      _showUpgradeDialog();
+      return;
+    }
+    await action();
+  }
+
+  void _showUpgradeDialog() {
+    showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        icon: const Icon(Icons.diamond_outlined),
+        title: Text(context.tr('reportLimitReached')),
+        content: Text(context.tr('reportLimitBody')),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: Text(context.tr('maybeLater')),
+          ),
+          FilledButton.icon(
+            onPressed: () {
+              Navigator.of(context).pop();
+              Navigator.of(
+                context,
+              ).push(MaterialPageRoute(builder: (_) => const PremiumScreen()));
+            },
+            icon: const Icon(Icons.diamond_outlined),
+            label: Text(context.tr('goPremium')),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _load() async {
@@ -501,17 +562,23 @@ class _ReportsScreenState extends State<ReportsScreen> {
         actions: [
           IconButton(
             tooltip: context.tr('printPdfReport'),
-            onPressed: items.isEmpty ? null : _printReport,
+            onPressed: items.isEmpty || _premium.isChecking
+                ? null
+                : () => _withQuota(_printReport),
             icon: const Icon(Icons.print_outlined),
           ),
           IconButton(
             tooltip: context.tr('emailPdfReport'),
-            onPressed: items.isEmpty ? null : _emailReport,
+            onPressed: items.isEmpty || _premium.isChecking
+                ? null
+                : () => _withQuota(_emailReport),
             icon: const Icon(Icons.email_outlined),
           ),
           IconButton(
             tooltip: context.tr('sharePdfReport'),
-            onPressed: items.isEmpty ? null : _share,
+            onPressed: items.isEmpty || _premium.isChecking
+                ? null
+                : () => _withQuota(_share),
             icon: const Icon(Icons.ios_share),
           ),
         ],
@@ -548,6 +615,15 @@ class _ReportsScreenState extends State<ReportsScreen> {
                         ),
                       ),
                     ],
+                  ),
+                  const SizedBox(height: 18),
+                  _QuotaCard(
+                    isPremium: _premium.isPremium,
+                    checking: _premium.isChecking,
+                    remaining: _premium.remainingReports,
+                    onUpgrade: () => Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => const PremiumScreen()),
+                    ),
                   ),
                   const SizedBox(height: 18),
                   _ReportValue(
@@ -591,7 +667,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                     SizedBox(
                       height: 52,
                       child: FilledButton.icon(
-                        onPressed: _printReport,
+                        onPressed: () => _withQuota(_printReport),
                         icon: const Icon(Icons.print_outlined),
                         label: Text(context.tr('printPdfReport')),
                       ),
@@ -600,7 +676,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                     SizedBox(
                       height: 52,
                       child: OutlinedButton.icon(
-                        onPressed: _share,
+                        onPressed: () => _withQuota(_share),
                         icon: const Icon(Icons.picture_as_pdf),
                         label: Text(context.tr('sharePdfReport')),
                       ),
@@ -641,6 +717,67 @@ class _ReportsScreenState extends State<ReportsScreen> {
         ),
       );
     }).toList();
+  }
+}
+
+class _QuotaCard extends StatelessWidget {
+  const _QuotaCard({
+    required this.isPremium,
+    required this.checking,
+    required this.remaining,
+    required this.onUpgrade,
+  });
+
+  final bool isPremium;
+  final bool checking;
+  final int remaining;
+  final VoidCallback onUpgrade;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      color: isPremium
+          ? Theme.of(context).colorScheme.primaryContainer
+          : Theme.of(context).colorScheme.surfaceContainerHighest,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        child: Row(
+          children: [
+            Icon(
+              isPremium ? Icons.diamond : Icons.receipt_long_outlined,
+              color: Theme.of(context).colorScheme.primary,
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    context.tr(isPremium ? 'premium' : 'premiumFree'),
+                    style: const TextStyle(fontWeight: FontWeight.w800),
+                  ),
+                  const SizedBox(height: 2),
+                  if (checking)
+                    const SizedBox(height: 16, child: LinearProgressIndicator())
+                  else
+                    Text(
+                      isPremium
+                          ? '${context.tr('unlimited')} · ${context.tr('premiumBenefitAds')}'
+                          : '$remaining/${PremiumConfig.freeDailyReports} ${context.tr('reportsRemaining')}',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                ],
+              ),
+            ),
+            if (!isPremium && !checking)
+              TextButton(
+                onPressed: onUpgrade,
+                child: Text(context.tr('goPremium')),
+              ),
+          ],
+        ),
+      ),
+    );
   }
 }
 

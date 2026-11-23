@@ -1,9 +1,13 @@
+import 'dart:async';
+
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'core/localization/app_localizations.dart';
+import 'core/premium/billing_service.dart';
+import 'core/premium/premium_service.dart';
 import 'core/theme/app_theme.dart';
 import 'features/auth/auth_screen.dart';
 import 'features/onboarding/onboarding_screen.dart';
@@ -35,11 +39,17 @@ Future<void> main() async {
   } on UnsupportedError {
     firebaseStartupError = 'startupFailed';
   }
+  final premiumService = PremiumService(preferences: preferences);
+  await premiumService.initialize();
+  // Subscribe to Play purchase updates before the first screen is shown.
+  unawaited(BillingService.instance.initialize(premium: premiumService));
+
   runApp(
     SmartManagerApp(
       firebaseError: firebaseStartupError,
       languageController: languageController,
       themeController: themeController,
+      premiumService: premiumService,
     ),
   );
 }
@@ -49,11 +59,13 @@ class SmartManagerApp extends StatefulWidget {
     super.key,
     required this.languageController,
     required this.themeController,
+    required this.premiumService,
     this.firebaseError,
   });
 
   final AppLanguageController languageController;
   final AppThemeController themeController;
+  final PremiumService premiumService;
   final String? firebaseError;
 
   @override
@@ -104,7 +116,10 @@ class _SmartManagerAppState extends State<SmartManagerApp> {
             controller: widget.themeController,
             child: AppLanguageScope(
               controller: widget.languageController,
-              child: child ?? const SizedBox.shrink(),
+              child: PremiumScope(
+                service: widget.premiumService,
+                child: child ?? const SizedBox.shrink(),
+              ),
             ),
           ),
           home: FutureBuilder<Widget>(

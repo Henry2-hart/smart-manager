@@ -9,9 +9,11 @@ import '../../core/ads/interstitial_ad_service.dart';
 import '../../core/data/local_financial_store.dart';
 import '../../core/localization/app_localizations.dart';
 import '../../core/models/financial_transaction.dart';
+import '../../core/premium/premium_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/summary_card.dart';
 import '../auth/auth_screen.dart';
+import '../premium/premium_screen.dart';
 import '../transactions/add_transaction_screen.dart';
 import '../transactions/transactions_screen.dart';
 import 'business_screens.dart';
@@ -28,12 +30,33 @@ class _DashboardScreenState extends State<DashboardScreen> {
   DateTime selectedDate = DateTime.now();
   List<FinancialTransaction> transactions = [];
   bool loading = true;
+  late PremiumService _premium;
+  bool _premiumAttached = false;
 
   @override
   void initState() {
     super.initState();
     unawaited(InterstitialAdService.instance.initialize());
     load();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_premiumAttached) return;
+    _premiumAttached = true;
+    _premium = PremiumScope.of(context);
+    _premium.addListener(_onPremiumChanged);
+  }
+
+  void _onPremiumChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    if (_premiumAttached) _premium.removeListener(_onPremiumChanged);
+    super.dispose();
   }
 
   Future<void> load() async {
@@ -74,6 +97,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
     Navigator.of(context).pop();
     Navigator.of(context)
         .push(MaterialPageRoute(builder: (_) => const ReportsScreen()));
+  }
+
+  void openPremium() {
+    Navigator.of(context).pop();
+    Navigator.of(context)
+        .push(MaterialPageRoute(builder: (_) => const PremiumScreen()));
   }
 
   Future<void> openSettings() async {
@@ -160,9 +189,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
         onTransactions: openTransactions,
         onBuses: openBuses,
         onReports: openReports,
+        onPremium: openPremium,
         onSettings: openSettings,
         onSignIn: openSignIn,
         onSignOut: signOut,
+        isPremium: _premium.isPremium,
         signedIn: user != null,
         isGuest: user?.isAnonymous ?? false,
         accountName: accountName,
@@ -464,9 +495,11 @@ class _AppDrawer extends StatelessWidget {
     required this.onTransactions,
     required this.onBuses,
     required this.onReports,
+    required this.onPremium,
     required this.onSettings,
     required this.onSignIn,
     required this.onSignOut,
+    required this.isPremium,
     required this.signedIn,
     required this.isGuest,
     required this.accountName,
@@ -478,9 +511,11 @@ class _AppDrawer extends StatelessWidget {
   final VoidCallback onTransactions;
   final VoidCallback onBuses;
   final VoidCallback onReports;
+  final VoidCallback onPremium;
   final VoidCallback onSettings;
   final VoidCallback onSignIn;
   final VoidCallback onSignOut;
+  final bool isPremium;
   final bool signedIn;
   final bool isGuest;
   final String accountName;
@@ -521,11 +556,38 @@ class _AppDrawer extends StatelessWidget {
                           style: Theme.of(context).textTheme.titleMedium,
                         ),
                         const SizedBox(height: 3),
-                        Text(
-                          accountEmail ?? context.tr('navigation'),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.bodySmall,
+                        Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                accountEmail ?? context.tr('navigation'),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context).textTheme.bodySmall,
+                              ),
+                            ),
+                            if (isPremium) ...[
+                              const SizedBox(width: 6),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 7,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: AppTheme.gold.withValues(alpha: 0.18),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Text(
+                                  context.tr('premium'),
+                                  style: const TextStyle(
+                                    color: Color(0xFF8A5A00),
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
                         ),
                       ],
                     ),
@@ -562,25 +624,12 @@ class _AppDrawer extends StatelessWidget {
               onTap: onSettings,
             ),
             _DrawerItem(
-              icon: Icons.coffee_rounded,
-              label: context.tr('supportUs'),
-              onTap: () {
-                Navigator.of(context).pop();
-                showDialog<void>(
-                  context: context,
-                  builder: (context) => AlertDialog(
-                    icon: const Icon(Icons.coffee_rounded),
-                    title: Text(context.tr('supportUs')),
-                    content: Text(context.tr('supportComingSoon')),
-                    actions: [
-                      TextButton(
-                        onPressed: () => Navigator.of(context).pop(),
-                        child: Text(context.tr('close')),
-                      ),
-                    ],
-                  ),
-                );
-              },
+              icon: isPremium ? Icons.diamond : Icons.diamond_outlined,
+              label: isPremium
+                  ? context.tr('premium')
+                  : context.tr('goPremium'),
+              selected: isPremium,
+              onTap: onPremium,
             ),
             const Spacer(),
             const Divider(height: 1),

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -16,9 +17,24 @@ class InterstitialAdService {
   InterstitialAd? _ad;
   int _completedTransactions = 0;
   bool _isLoading = false;
+  bool _adsEnabled = true;
+
+  /// Premium users never see ads. Called by [PremiumService] whenever the
+  /// entitlement changes (including after a purchase or sign-out).
+  void setAdsEnabled(bool enabled) {
+    if (_adsEnabled == enabled) return;
+    _adsEnabled = enabled;
+    _completedTransactions = 0;
+    if (!enabled) {
+      _ad?.dispose();
+      _ad = null;
+      return;
+    }
+    unawaited(initialize());
+  }
 
   Future<void> initialize() {
-    if (!Platform.isAndroid) return Future<void>.value();
+    if (!Platform.isAndroid || !_adsEnabled) return Future<void>.value();
     return _initialization ??= _initialize();
   }
 
@@ -33,7 +49,7 @@ class InterstitialAdService {
   }
 
   Future<void> showAtNaturalBreak() async {
-    if (!Platform.isAndroid) return;
+    if (!Platform.isAndroid || !_adsEnabled) return;
     _completedTransactions++;
     if (_completedTransactions < _transactionsPerAd) return;
     _completedTransactions = 0;
