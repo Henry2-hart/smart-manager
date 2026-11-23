@@ -1,11 +1,8 @@
-import 'dart:async';
-
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
-import '../../core/ads/interstitial_ad_service.dart';
 import '../../core/data/local_financial_store.dart';
 import '../../core/localization/app_localizations.dart';
 import '../../core/models/financial_transaction.dart';
@@ -36,7 +33,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
   @override
   void initState() {
     super.initState();
-    unawaited(InterstitialAdService.instance.initialize());
     load();
   }
 
@@ -125,9 +121,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
       MaterialPageRoute(builder: (_) => AddTransactionScreen(kind: kind)),
     );
     await load();
-    if (saved == true && mounted) {
-      await InterstitialAdService.instance.showAtNaturalBreak();
-    }
   }
 
   Future<void> signOut() async {

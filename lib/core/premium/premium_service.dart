@@ -7,7 +7,6 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../ads/interstitial_ad_service.dart';
 import 'premium_cache.dart';
 import 'premium_config.dart';
 
@@ -47,7 +46,6 @@ class PremiumService extends ChangeNotifier with WidgetsBindingObserver {
     if (Firebase.apps.isEmpty) {
       _checking = false;
       _isPremium = false;
-      InterstitialAdService.instance.setAdsEnabled(true);
       notifyListeners();
       return;
     }
@@ -71,7 +69,6 @@ class PremiumService extends ChangeNotifier with WidgetsBindingObserver {
       _expiresAtMillis = null;
       _checking = true;
       _restoreUsageCache(uid);
-      InterstitialAdService.instance.setAdsEnabled(true);
       notifyListeners();
     }
     await _applyUser(user);
@@ -86,7 +83,6 @@ class PremiumService extends ChangeNotifier with WidgetsBindingObserver {
       _expiresAtMillis = null;
       _checking = false;
       _restoreUsageCache(null);
-      InterstitialAdService.instance.setAdsEnabled(true);
       notifyListeners();
       return;
     }
@@ -161,7 +157,6 @@ class PremiumService extends ChangeNotifier with WidgetsBindingObserver {
     }
 
     _checking = false;
-    InterstitialAdService.instance.setAdsEnabled(!_isPremium);
     notifyListeners();
   }
 

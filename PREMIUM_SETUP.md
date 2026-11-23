@@ -9,7 +9,6 @@ the Firestore entitlement document.
 
 - Free users: **3 report generations/shares per day** (print, share and email
   all use the same counter). Monthly/yearly subscribers: unlimited.
-- Ads: interstitial ads are disabled for premium users.
 - Premium state: Firestore `users/{uid}/premium/current` is authoritative.
   After a successful server check a user-bound copy is cached locally in
   `SharedPreferences` so the UI survives a short offline period (7 days max).
@@ -74,7 +73,7 @@ refreshes its entitlement. To receive them immediately:
 
 1. Install the Play release build with a licence-tester account.
 2. Buy a subscription in the app; it should immediately show *Premium is
-   active*, remove ads and unlock unlimited reports.
+   active* and unlock unlimited reports.
 3. Tap **Restore purchases** after reinstalling or clearing app data.
 4. Verify in Firestore that `users/{uid}/premium/current` contains `active:
    true` and that a client cannot edit it (rules deny writes).
