@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
+import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:path_provider/path_provider.dart';
 import 'package:printing/printing.dart';
@@ -14,6 +15,7 @@ import '../../core/localization/app_localizations.dart';
 import '../../core/models/financial_transaction.dart';
 import '../../core/premium/premium_config.dart';
 import '../../core/premium/premium_service.dart';
+import '../../core/widgets/error_state.dart';
 import '../premium/premium_screen.dart';
 
 const _emailChannel = MethodChannel('com.metacrafts.smartmanager/email');
@@ -30,6 +32,8 @@ class _BusesScreenState extends State<BusesScreen> {
   final _store = LocalFinancialStore();
   List<String> _buses = [];
   Map<String, double> _totals = {};
+  bool _loading = true;
+  bool _loadFailed = false;
 
   @override
   void initState() {
@@ -38,24 +42,42 @@ class _BusesScreenState extends State<BusesScreen> {
   }
 
   Future<void> _load() async {
-    final prefs = await SharedPreferences.getInstance();
-    final buses = prefs.getStringList(_key) ?? [];
-    final transactions = await _store.getTransactions();
-    final totals = <String, double>{};
-    for (final item in transactions) {
-      totals.update(
-        item.busId,
-        (value) =>
-            value +
-            (item.kind == TransactionKind.income ? item.amount : -item.amount),
-        ifAbsent: () =>
-            item.kind == TransactionKind.income ? item.amount : -item.amount,
-      );
-    }
     if (mounted) {
+      setState(() {
+        _loading = true;
+        _loadFailed = false;
+      });
+    }
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final buses = prefs.getStringList(_key) ?? [];
+      final transactions = await _store.getTransactions();
+      final totals = <String, double>{};
+      for (final item in transactions) {
+        totals.update(
+          item.busId,
+          (value) =>
+              value +
+              (item.kind == TransactionKind.income
+                  ? item.amount
+                  : -item.amount),
+          ifAbsent: () =>
+              item.kind == TransactionKind.income ? item.amount : -item.amount,
+        );
+      }
+      if (!mounted) return;
       setState(() {
         _buses = buses..sort();
         _totals = totals;
+        _loading = false;
+        _loadFailed = false;
+      });
+    } catch (error) {
+      debugPrint('Fleet data could not be loaded: $error');
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _loadFailed = true;
       });
     }
   }
@@ -88,14 +110,25 @@ class _BusesScreenState extends State<BusesScreen> {
     );
     controller.dispose();
     if (registration == null || registration.isEmpty) return;
-    final prefs = await SharedPreferences.getInstance();
-    final updated = prefs.getStringList(_key) ?? [];
-    if (!updated.any(
-      (bus) => bus.toLowerCase() == registration.toLowerCase(),
-    )) {
-      updated.add(registration);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final updated = prefs.getStringList(_key) ?? [];
+      if (!updated.any(
+        (bus) => bus.toLowerCase() == registration.toLowerCase(),
+      )) {
+        updated.add(registration);
+      }
+      final saved = await prefs.setStringList(_key, updated);
+      if (!saved) throw StateError('Fleet changes were not saved.');
+    } catch (error) {
+      debugPrint('Fleet changes could not be saved: $error');
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(context.tr('busUpdateFailed'))));
+      }
+      return;
     }
-    await prefs.setStringList(_key, updated);
     await _load();
   }
 
@@ -120,10 +153,21 @@ class _BusesScreenState extends State<BusesScreen> {
       ),
     );
     if (confirmed != true) return;
-    final prefs = await SharedPreferences.getInstance();
-    final buses = prefs.getStringList(_key) ?? []
-      ..remove(bus);
-    await prefs.setStringList(_key, buses);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final buses = prefs.getStringList(_key) ?? []
+        ..remove(bus);
+      final saved = await prefs.setStringList(_key, buses);
+      if (!saved) throw StateError('Fleet changes were not saved.');
+    } catch (error) {
+      debugPrint('Fleet changes could not be saved: $error');
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(context.tr('busUpdateFailed'))));
+      }
+      return;
+    }
     await _load();
   }
 
@@ -141,7 +185,15 @@ class _BusesScreenState extends State<BusesScreen> {
         icon: const Icon(Icons.add),
         label: const Text('Add bus'),
       ),
-      body: _buses.isEmpty
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : _loadFailed
+          ? ErrorState(
+              message: context.tr('dataLoadFailed'),
+              retryLabel: context.tr('tryAgain'),
+              onRetry: () => _load(),
+            )
+          : _buses.isEmpty
           ? Center(
               child: Padding(
                 padding: const EdgeInsets.all(32),
@@ -214,6 +266,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
   DateTime _end = DateTime.now();
   List<FinancialTransaction> _transactions = [];
   bool _loading = true;
+  bool _loadFailed = false;
   late PremiumService _premium;
   bool _premiumAttached = false;
 
@@ -244,12 +297,21 @@ class _ReportsScreenState extends State<ReportsScreen> {
 
   /// All report outputs (print, share, email) go through this gate.
   Future<void> _withQuota(Future<void> Function() action) async {
-    final allowed = await _premium.consumeReportQuota();
-    if (!allowed) {
-      _showUpgradeDialog();
-      return;
+    try {
+      final allowed = await _premium.consumeReportQuota();
+      if (!allowed) {
+        _showUpgradeDialog();
+        return;
+      }
+      await action();
+    } catch (error) {
+      debugPrint('Report action failed: $error');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(context.tr('reportActionFailed'))),
+        );
+      }
     }
-    await action();
   }
 
   void _showUpgradeDialog() {
@@ -280,11 +342,26 @@ class _ReportsScreenState extends State<ReportsScreen> {
   }
 
   Future<void> _load() async {
-    final values = await _store.getTransactions();
     if (mounted) {
+      setState(() {
+        _loading = true;
+        _loadFailed = false;
+      });
+    }
+    try {
+      final values = await _store.getTransactions();
+      if (!mounted) return;
       setState(() {
         _transactions = values;
         _loading = false;
+        _loadFailed = false;
+      });
+    } catch (error) {
+      debugPrint('Report data could not be loaded: $error');
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _loadFailed = true;
       });
     }
   }
@@ -331,37 +408,183 @@ class _ReportsScreenState extends State<ReportsScreen> {
   Future<Uint8List> _createPdf() async {
     final income = _sum(TransactionKind.income),
         expenses = _sum(TransactionKind.expense);
+    final net = income - expenses;
+    final locale = Localizations.localeOf(context).languageCode == 'sw'
+        ? 'sw_TZ'
+        : 'en_TZ';
+    final currency = NumberFormat.currency(
+      locale: locale,
+      symbol: 'TZS ',
+      decimalDigits: 0,
+    );
     final byBus = <String, List<FinancialTransaction>>{};
     for (final item in _period) {
       byBus.putIfAbsent(item.busId, () => []).add(item);
     }
+    final sortedTransactions = _period.toList()
+      ..sort((a, b) => b.date.compareTo(a.date));
+    final periodLabel =
+        '${DateFormat('d MMM yyyy', locale).format(_start)} to ${DateFormat('d MMM yyyy', locale).format(_end)}';
+    const primary = PdfColor.fromInt(0xFF2463EB);
+    const dark = PdfColor.fromInt(0xFF172033);
+    const green = PdfColor.fromInt(0xFF0F8A5F);
+    const red = PdfColor.fromInt(0xFFEF5A67);
+    const muted = PdfColor.fromInt(0xFF667085);
+    const border = PdfColor.fromInt(0xFFE4E7EC);
+    const pale = PdfColor.fromInt(0xFFF8FAFC);
+
+    pw.Widget metric(String title, String value, PdfColor accent) =>
+        pw.Container(
+          padding: const pw.EdgeInsets.all(12),
+          decoration: pw.BoxDecoration(
+            color: PdfColor.fromInt(0xFFFFFFFF),
+            border: pw.Border.all(color: border),
+            borderRadius: pw.BorderRadius.circular(8),
+          ),
+          child: pw.Column(
+            crossAxisAlignment: pw.CrossAxisAlignment.start,
+            children: [
+              pw.Container(
+                width: 28,
+                height: 3,
+                margin: const pw.EdgeInsets.only(bottom: 8),
+                decoration: pw.BoxDecoration(color: accent),
+              ),
+              pw.Text(title, style: pw.TextStyle(fontSize: 8, color: muted)),
+              pw.SizedBox(height: 4),
+              pw.Text(
+                value,
+                style: pw.TextStyle(
+                  fontSize: 13,
+                  fontWeight: pw.FontWeight.bold,
+                  color: dark,
+                ),
+              ),
+            ],
+          ),
+        );
+
     final pdf = pw.Document();
     pdf.addPage(
       pw.MultiPage(
+        pageFormat: PdfPageFormat.a4,
+        margin: const pw.EdgeInsets.fromLTRB(40, 36, 40, 40),
+        header: (_) => pw.Container(
+          padding: const pw.EdgeInsets.only(bottom: 12),
+          decoration: pw.BoxDecoration(
+            border: pw.Border(bottom: pw.BorderSide(color: border)),
+          ),
+          child: pw.Row(
+            crossAxisAlignment: pw.CrossAxisAlignment.end,
+            children: [
+              pw.Container(
+                width: 7,
+                height: 28,
+                margin: const pw.EdgeInsets.only(right: 10),
+                decoration: pw.BoxDecoration(
+                  color: primary,
+                  borderRadius: pw.BorderRadius.circular(2),
+                ),
+              ),
+              pw.Expanded(
+                child: pw.Column(
+                  crossAxisAlignment: pw.CrossAxisAlignment.start,
+                  children: [
+                    pw.Text(
+                      'SMART MANAGER',
+                      style: pw.TextStyle(
+                        fontSize: 14,
+                        fontWeight: pw.FontWeight.bold,
+                        color: dark,
+                        letterSpacing: 0.8,
+                      ),
+                    ),
+                    pw.SizedBox(height: 2),
+                    pw.Text(
+                      'Financial report',
+                      style: pw.TextStyle(fontSize: 9, color: muted),
+                    ),
+                  ],
+                ),
+              ),
+              pw.Text(
+                periodLabel,
+                style: pw.TextStyle(fontSize: 8, color: muted),
+              ),
+            ],
+          ),
+        ),
+        footer: (context) => pw.Container(
+          alignment: pw.Alignment.centerRight,
+          padding: const pw.EdgeInsets.only(top: 10),
+          decoration: pw.BoxDecoration(
+            border: pw.Border(top: pw.BorderSide(color: border)),
+          ),
+          child: pw.Text(
+            'Page ${context.pageNumber} of ${context.pagesCount}',
+            style: pw.TextStyle(fontSize: 8, color: muted),
+          ),
+        ),
         build: (_) => [
-          pw.Header(
-            level: 0,
-            child: pw.Text('Smart Manager — Financial report'),
-          ),
+          pw.SizedBox(height: 10),
           pw.Text(
-            'Period: ${DateFormat('d MMM yyyy').format(_start)} – ${DateFormat('d MMM yyyy').format(_end)}',
+            'Report overview',
+            style: pw.TextStyle(
+              fontSize: 18,
+              fontWeight: pw.FontWeight.bold,
+              color: dark,
+            ),
           ),
-          pw.SizedBox(height: 18),
-          pw.TableHelper.fromTextArray(
-            headers: ['Summary', 'Amount (TZS)'],
-            data: [
-              ['Income', income.toStringAsFixed(0)],
-              ['Expenses', expenses.toStringAsFixed(0)],
-              ['Net', (income - expenses).toStringAsFixed(0)],
+          pw.SizedBox(height: 4),
+          pw.Text(
+            '$periodLabel\n${_period.length} transactions',
+            style: pw.TextStyle(fontSize: 9, color: muted),
+          ),
+          pw.SizedBox(height: 14),
+          pw.Row(
+            children: [
+              pw.Expanded(
+                child: metric('INCOME', currency.format(income), green),
+              ),
+              pw.SizedBox(width: 8),
+              pw.Expanded(
+                child: metric('EXPENSES', currency.format(expenses), red),
+              ),
+              pw.SizedBox(width: 8),
+              pw.Expanded(
+                child: metric('NET PROFIT', currency.format(net), primary),
+              ),
             ],
           ),
           pw.SizedBox(height: 18),
           pw.Text(
             context.tr('byBus'),
-            style: pw.TextStyle(fontSize: 16, fontWeight: pw.FontWeight.bold),
+            style: pw.TextStyle(
+              fontSize: 14,
+              fontWeight: pw.FontWeight.bold,
+              color: dark,
+            ),
           ),
+          pw.SizedBox(height: 8),
           pw.TableHelper.fromTextArray(
-            headers: ['Bus', 'Transactions', 'Income', 'Expenses'],
+            border: pw.TableBorder.all(color: border, width: 0.5),
+            headerDecoration: pw.BoxDecoration(color: pale),
+            headerHeight: 28,
+            cellHeight: 26,
+            cellAlignments: {
+              0: pw.Alignment.centerLeft,
+              1: pw.Alignment.center,
+              2: pw.Alignment.centerRight,
+              3: pw.Alignment.centerRight,
+              4: pw.Alignment.centerRight,
+            },
+            headerStyle: pw.TextStyle(
+              fontSize: 8,
+              fontWeight: pw.FontWeight.bold,
+              color: dark,
+            ),
+            cellStyle: pw.TextStyle(fontSize: 8, color: dark),
+            headers: ['Bus', 'Transactions', 'Income', 'Expenses', 'Net'],
             data: byBus.entries.map((entry) {
               final busIncome = entry.value
                   .where((t) => t.kind == TransactionKind.income)
@@ -372,26 +595,49 @@ class _ReportsScreenState extends State<ReportsScreen> {
               return [
                 entry.key,
                 '${entry.value.length}',
-                busIncome.toStringAsFixed(0),
-                busExpenses.toStringAsFixed(0),
+                currency.format(busIncome),
+                currency.format(busExpenses),
+                currency.format(busIncome - busExpenses),
               ];
             }).toList(),
           ),
           pw.SizedBox(height: 18),
           pw.Text(
             'Transactions',
-            style: pw.TextStyle(fontSize: 16, fontWeight: pw.FontWeight.bold),
+            style: pw.TextStyle(
+              fontSize: 14,
+              fontWeight: pw.FontWeight.bold,
+              color: dark,
+            ),
           ),
+          pw.SizedBox(height: 8),
           pw.TableHelper.fromTextArray(
+            border: pw.TableBorder.all(color: border, width: 0.5),
+            headerDecoration: pw.BoxDecoration(color: pale),
+            headerHeight: 28,
+            cellHeight: 24,
+            cellAlignments: {
+              0: pw.Alignment.centerLeft,
+              1: pw.Alignment.centerLeft,
+              2: pw.Alignment.centerLeft,
+              3: pw.Alignment.center,
+              4: pw.Alignment.centerRight,
+            },
+            headerStyle: pw.TextStyle(
+              fontSize: 8,
+              fontWeight: pw.FontWeight.bold,
+              color: dark,
+            ),
+            cellStyle: pw.TextStyle(fontSize: 8, color: dark),
             headers: ['Date', 'Bus', 'Category', 'Type', 'Amount'],
-            data: _period
+            data: sortedTransactions
                 .map(
                   (t) => [
-                    DateFormat('d MMM yyyy').format(t.date),
+                    DateFormat('d MMM yyyy', locale).format(t.date),
                     t.busId,
                     t.category,
-                    t.kind.name,
-                    t.amount.toStringAsFixed(0),
+                    t.kind == TransactionKind.income ? 'Income' : 'Expense',
+                    currency.format(t.amount),
                   ],
                 )
                 .toList(),
@@ -413,7 +659,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
         fileNameOverrides: [fileName],
         subject: 'Smart Manager financial report',
         text:
-            'Financial report: ${DateFormat('d MMM yyyy').format(_start)} – ${DateFormat('d MMM yyyy').format(_end)}',
+            'Financial report: ${DateFormat('d MMM yyyy').format(_start)} to ${DateFormat('d MMM yyyy').format(_end)}',
       ),
     );
   }
@@ -436,7 +682,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
     );
     final message = TextEditingController(
       text:
-          'Please find the financial report for ${DateFormat('d MMM yyyy').format(_start)} – ${DateFormat('d MMM yyyy').format(_end)} attached.',
+          'Please find the financial report for ${DateFormat('d MMM yyyy').format(_start)} to ${DateFormat('d MMM yyyy').format(_end)} attached.',
     );
     final details = await showDialog<(String, String, String)?>(
       context: context,
@@ -585,38 +831,72 @@ class _ReportsScreenState extends State<ReportsScreen> {
       ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
+          : _loadFailed
+          ? ErrorState(
+              message: context.tr('dataLoadFailed'),
+              retryLabel: context.tr('tryAgain'),
+              onRetry: () => _load(),
+            )
           : RefreshIndicator(
               onRefresh: _load,
               child: ListView(
                 padding: const EdgeInsets.all(16),
                 children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: () => _pickDate(start: true),
-                          icon: const Icon(Icons.calendar_today),
-                          label: Text(
-                            DateFormat('d MMM yyyy', locale).format(_start),
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'REPORT PERIOD',
+                            style: Theme.of(context).textTheme.labelSmall
+                                ?.copyWith(
+                                  color: Theme.of(context).colorScheme.primary,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 1,
+                                ),
                           ),
-                        ),
-                      ),
-                      const Padding(
-                        padding: EdgeInsets.symmetric(horizontal: 8),
-                        child: Text('to'),
-                      ),
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: () => _pickDate(start: false),
-                          icon: const Icon(Icons.event),
-                          label: Text(
-                            DateFormat('d MMM yyyy', locale).format(_end),
+                          const SizedBox(height: 10),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: _DateButton(
+                                  label: 'From',
+                                  value: DateFormat(
+                                    'd MMM yyyy',
+                                    locale,
+                                  ).format(_start),
+                                  onTap: () => _pickDate(start: true),
+                                ),
+                              ),
+                              Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                ),
+                                child: Icon(
+                                  Icons.arrow_forward,
+                                  size: 18,
+                                  color: Theme.of(context).colorScheme.outline,
+                                ),
+                              ),
+                              Expanded(
+                                child: _DateButton(
+                                  label: 'To',
+                                  value: DateFormat(
+                                    'd MMM yyyy',
+                                    locale,
+                                  ).format(_end),
+                                  onTap: () => _pickDate(start: false),
+                                ),
+                              ),
+                            ],
                           ),
-                        ),
+                        ],
                       ),
-                    ],
+                    ),
                   ),
-                  const SizedBox(height: 18),
+                  const SizedBox(height: 12),
                   _QuotaCard(
                     isPremium: _premium.isPremium,
                     checking: _premium.isChecking,
@@ -626,26 +906,51 @@ class _ReportsScreenState extends State<ReportsScreen> {
                     ),
                   ),
                   const SizedBox(height: 18),
-                  _ReportValue(
-                    title: context.tr('income'),
-                    value: currency.format(_sum(TransactionKind.income)),
-                    icon: Icons.trending_up,
-                    color: Colors.green,
-                  ),
-                  _ReportValue(
-                    title: context.tr('expenses'),
-                    value: currency.format(_sum(TransactionKind.expense)),
-                    icon: Icons.trending_down,
-                    color: Colors.red,
-                  ),
-                  _ReportValue(
-                    title: context.tr('netProfit'),
-                    value: currency.format(
-                      _sum(TransactionKind.income) -
-                          _sum(TransactionKind.expense),
-                    ),
-                    icon: Icons.account_balance_wallet_outlined,
-                    color: Theme.of(context).colorScheme.primary,
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      final cardWidth = (constraints.maxWidth - 12) / 2;
+                      return Wrap(
+                        spacing: 12,
+                        runSpacing: 12,
+                        children: [
+                          SizedBox(
+                            width: cardWidth,
+                            child: _ReportValue(
+                              title: context.tr('income'),
+                              value: currency.format(
+                                _sum(TransactionKind.income),
+                              ),
+                              icon: Icons.trending_up,
+                              color: Colors.green,
+                            ),
+                          ),
+                          SizedBox(
+                            width: cardWidth,
+                            child: _ReportValue(
+                              title: context.tr('expenses'),
+                              value: currency.format(
+                                _sum(TransactionKind.expense),
+                              ),
+                              icon: Icons.trending_down,
+                              color: Colors.red,
+                            ),
+                          ),
+                          SizedBox(
+                            width: constraints.maxWidth,
+                            child: _ReportValue(
+                              title: context.tr('netProfit'),
+                              value: currency.format(
+                                _sum(TransactionKind.income) -
+                                    _sum(TransactionKind.expense),
+                              ),
+                              icon: Icons.account_balance_wallet_outlined,
+                              color: Theme.of(context).colorScheme.primary,
+                              emphasized: true,
+                            ),
+                          ),
+                        ],
+                      );
+                    },
                   ),
                   const SizedBox(height: 18),
                   Text(
@@ -703,20 +1008,164 @@ class _ReportsScreenState extends State<ReportsScreen> {
       final expense = entry.value
           .where((t) => t.kind == TransactionKind.expense)
           .fold<double>(0, (s, t) => s + t.amount);
-      return Card(
-        child: ListTile(
-          leading: const Icon(Icons.directions_bus_outlined),
-          title: Text(entry.key),
-          subtitle: Text(
-            '${entry.value.length} transactions · ${currency.format(income)} income · ${currency.format(expense)} expenses',
-          ),
-          trailing: Text(
-            currency.format(income - expense),
-            style: const TextStyle(fontWeight: FontWeight.bold),
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(
+                        color: Theme.of(context).colorScheme.primaryContainer,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Icon(
+                        Icons.directions_bus_outlined,
+                        color: Theme.of(context).colorScheme.primary,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            entry.key,
+                            style: const TextStyle(fontWeight: FontWeight.w800),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            '${entry.value.length} transactions',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ],
+                      ),
+                    ),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Text(
+                          currency.format(income - expense),
+                          style: const TextStyle(fontWeight: FontWeight.w800),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          'Net',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _BusAmount(
+                        label: 'Income',
+                        value: currency.format(income),
+                        color: Colors.green,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: _BusAmount(
+                        label: 'Expenses',
+                        value: currency.format(expense),
+                        color: Colors.red,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
       );
     }).toList();
+  }
+}
+
+class _DateButton extends StatelessWidget {
+  const _DateButton({
+    required this.label,
+    required this.value,
+    required this.onTap,
+  });
+
+  final String label;
+  final String value;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        decoration: BoxDecoration(
+          border: Border.all(
+            color: Theme.of(context).colorScheme.outlineVariant,
+          ),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(label, style: Theme.of(context).textTheme.labelSmall),
+            const SizedBox(height: 2),
+            Text(
+              value,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontWeight: FontWeight.w700),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _BusAmount extends StatelessWidget {
+  const _BusAmount({
+    required this.label,
+    required this.value,
+    required this.color,
+  });
+
+  final String label;
+  final String value;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label, style: Theme.of(context).textTheme.labelSmall),
+          const SizedBox(height: 2),
+          Text(
+            value,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontWeight: FontWeight.w800, color: color),
+          ),
+        ],
+      ),
+    );
   }
 }
 
@@ -762,7 +1211,7 @@ class _QuotaCard extends StatelessWidget {
                   else
                     Text(
                       isPremium
-                          ? '${context.tr('unlimited')} · ${context.tr('premiumBenefitAds')}'
+                          ? '${context.tr('unlimited')} ${context.tr('premiumBenefitAds')}'
                           : '$remaining/${PremiumConfig.freeDailyReports} ${context.tr('reportsRemaining')}',
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
@@ -787,22 +1236,71 @@ class _ReportValue extends StatelessWidget {
     required this.value,
     required this.icon,
     required this.color,
+    this.emphasized = false,
   });
   final String title, value;
   final IconData icon;
   final Color color;
+  final bool emphasized;
   @override
-  Widget build(BuildContext context) => Card(
-    child: ListTile(
-      leading: CircleAvatar(
-        backgroundColor: color.withValues(alpha: .12),
-        child: Icon(icon, color: color),
+  Widget build(BuildContext context) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: emphasized
+            ? Row(
+                children: [
+                  CircleAvatar(
+                    backgroundColor: color.withValues(alpha: 0.12),
+                    child: Icon(icon, color: color),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          title,
+                          style: Theme.of(context).textTheme.bodyMedium,
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          value,
+                          style: TextStyle(
+                            fontWeight: FontWeight.w900,
+                            fontSize: 18,
+                            color: color,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              )
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  CircleAvatar(
+                    radius: 18,
+                    backgroundColor: color.withValues(alpha: 0.12),
+                    child: Icon(icon, size: 20, color: color),
+                  ),
+                  const SizedBox(height: 10),
+                  Text(title, style: Theme.of(context).textTheme.bodySmall),
+                  const SizedBox(height: 3),
+                  Text(
+                    value,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontWeight: FontWeight.w900,
+                      fontSize: 16,
+                      color: color,
+                    ),
+                  ),
+                ],
+              ),
       ),
-      title: Text(title),
-      trailing: Text(
-        value,
-        style: const TextStyle(fontWeight: FontWeight.w800),
-      ),
-    ),
-  );
+    );
+  }
 }

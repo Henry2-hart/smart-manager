@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 import '../../core/data/local_financial_store.dart';
 import '../../core/localization/app_localizations.dart';
 import '../../core/models/financial_transaction.dart';
+import '../../core/widgets/error_state.dart';
 
 class TransactionsScreen extends StatefulWidget {
   const TransactionsScreen({super.key});
@@ -16,6 +17,8 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
   final store = LocalFinancialStore();
   List<FinancialTransaction> transactions = [];
   String search = '';
+  bool _loading = true;
+  bool _loadFailed = false;
 
   @override
   void initState() {
@@ -24,8 +27,28 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
   }
 
   Future<void> load() async {
-    final values = await store.getTransactions();
-    if (mounted) setState(() => transactions = values);
+    if (mounted && transactions.isEmpty) {
+      setState(() {
+        _loading = true;
+        _loadFailed = false;
+      });
+    }
+    try {
+      final values = await store.getTransactions();
+      if (!mounted) return;
+      setState(() {
+        transactions = values;
+        _loading = false;
+        _loadFailed = false;
+      });
+    } catch (error) {
+      debugPrint('Transactions could not be loaded: $error');
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _loadFailed = true;
+      });
+    }
   }
 
   @override
@@ -62,12 +85,25 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
           Expanded(
             child: RefreshIndicator(
               onRefresh: load,
-              child: filtered.isEmpty
+              child: _loading
+                  ? const Center(child: CircularProgressIndicator())
+                  : _loadFailed
+                  ? ErrorState(
+                      message: context.tr('dataLoadFailed'),
+                      retryLabel: context.tr('tryAgain'),
+                      onRetry: () => load(),
+                    )
+                  : filtered.isEmpty
                   ? ListView(
+                      physics: const AlwaysScrollableScrollPhysics(),
                       children: [
-                        SizedBox(height: 180),
-                        Icon(Icons.receipt_long_outlined, size: 48),
-                        SizedBox(height: 12),
+                        const SizedBox(height: 150),
+                        Icon(
+                          Icons.receipt_long_outlined,
+                          size: 48,
+                          color: colors.outline,
+                        ),
+                        const SizedBox(height: 12),
                         Center(child: Text(context.tr('noTransactionsFound'))),
                       ],
                     )
@@ -78,6 +114,25 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                         final item = filtered[index];
                         return Dismissible(
                           key: ValueKey(item.id),
+                          onDismissed: (_) async {
+                            final messenger = ScaffoldMessenger.of(context);
+                            final failureMessage = context.tr(
+                              'transactionDeleteFailed',
+                            );
+                            try {
+                              await store.delete(item.id);
+                              await load();
+                            } catch (error) {
+                              debugPrint(
+                                'Transaction could not be deleted: $error',
+                              );
+                              if (!mounted) return;
+                              messenger.showSnackBar(
+                                SnackBar(content: Text(failureMessage)),
+                              );
+                              await load();
+                            }
+                          },
                           direction: DismissDirection.endToStart,
                           confirmDismiss: (_) async =>
                               await showDialog<bool>(
@@ -102,14 +157,13 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                                 ),
                               ) ??
                               false,
-                          onDismissed: (_) async {
-                            await store.delete(item.id);
-                            await load();
-                          },
                           background: Container(
                             alignment: Alignment.centerRight,
                             padding: const EdgeInsets.only(right: 20),
-                            color: Colors.red,
+                            decoration: BoxDecoration(
+                              color: colors.error,
+                              borderRadius: BorderRadius.circular(16),
+                            ),
                             child: const Icon(
                               Icons.delete,
                               color: Colors.white,

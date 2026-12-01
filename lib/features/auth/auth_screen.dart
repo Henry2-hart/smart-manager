@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
@@ -24,10 +22,7 @@ class AuthGate extends StatelessWidget {
       initialData: FirebaseAuth.instance.currentUser,
       builder: (context, snapshot) {
         if (snapshot.hasError) {
-          return AuthScreen(
-            startupError:
-                'Unable to check your sign-in status. Please try again.',
-          );
+          return AuthScreen(startupError: context.tr('authFailed'));
         }
         if (snapshot.connectionState == ConnectionState.waiting &&
             !snapshot.hasData) {
@@ -62,16 +57,10 @@ class _AuthScreenState extends State<AuthScreen> {
   bool busy = false;
   bool showPassword = false;
   bool showConfirmPassword = false;
-  bool showBrandPanel = true;
-  bool showAuthContent = false;
-  Timer? brandPanelTimer;
-  Timer? authContentTimer;
   String? error;
 
   @override
   void dispose() {
-    brandPanelTimer?.cancel();
-    authContentTimer?.cancel();
     name.dispose();
     email.dispose();
     password.dispose();
@@ -125,9 +114,7 @@ class _AuthScreenState extends State<AuthScreen> {
   Future<void> resetPassword() async {
     final emailError = _validateEmail(email.text);
     if (emailError != null) {
-      setState(
-        () => error = 'Enter your email address above to reset your password.',
-      );
+      setState(() => error = context.tr('resetEmailPrompt'));
       return;
     }
     setState(() {
@@ -246,296 +233,225 @@ class _AuthScreenState extends State<AuthScreen> {
   @override
   Widget build(BuildContext context) {
     final wide = MediaQuery.sizeOf(context).width >= 900;
-    if (brandPanelTimer == null && showBrandPanel) {
-      brandPanelTimer = Timer(const Duration(milliseconds: 1800), () {
-        if (!mounted) return;
-        setState(() => showBrandPanel = false);
-        authContentTimer = Timer(const Duration(milliseconds: 700), () {
-          if (mounted) setState(() => showAuthContent = true);
-        });
-      });
-    }
     return Scaffold(
       body: SafeArea(
         child: wide
             ? Row(
                 children: [
-                  AnimatedContainer(
-                    duration: const Duration(milliseconds: 700),
-                    curve: Curves.easeInOutCubic,
-                    width: showBrandPanel
-                        ? (MediaQuery.sizeOf(context).width - 32) * 0.54
-                        : 0,
-                    child: ClipRect(
-                      child: AnimatedSlide(
-                        duration: const Duration(milliseconds: 700),
-                        curve: Curves.easeInOutCubic,
-                        offset: showBrandPanel
-                            ? Offset.zero
-                            : const Offset(-1.1, 0),
-                        child: const SizedBox.expand(child: _BrandPanel()),
-                      ),
-                    ),
+                  Expanded(
+                    flex: 5,
+                    child: const SizedBox.expand(child: _BrandPanel()),
                   ),
-                  Expanded(child: _authContent(wide)),
+                  Expanded(flex: 6, child: _authContent(wide)),
                 ],
               )
-            : Stack(
-                children: [
-                  Positioned.fill(child: _authContent(wide)),
-                  Positioned.fill(
-                    child: ClipRect(
-                      child: AnimatedSlide(
-                        duration: const Duration(milliseconds: 700),
-                        curve: Curves.easeInOutCubic,
-                        offset: showBrandPanel
-                            ? Offset.zero
-                            : const Offset(-1.1, 0),
-                        child: const _BrandPanel(),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+            : _authContent(wide),
       ),
     );
   }
 
   Widget _authContent(bool wide) {
-    return AnimatedOpacity(
-      opacity: showAuthContent ? 1 : 0,
-      duration: const Duration(milliseconds: 420),
-      curve: Curves.easeOutCubic,
-      child: IgnorePointer(
-        ignoring: !showAuthContent,
-        child: AnimatedSlide(
-          offset: showAuthContent ? Offset.zero : const Offset(0.035, 0),
-          duration: const Duration(milliseconds: 420),
-          curve: Curves.easeOutCubic,
-          child: Center(
-            child: SingleChildScrollView(
-              padding: EdgeInsets.symmetric(
-                horizontal: wide ? 56 : 26,
-                vertical: 32,
+    return Center(
+      child: SingleChildScrollView(
+        padding: EdgeInsets.symmetric(horizontal: wide ? 56 : 26, vertical: 32),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 460),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (!wide) ...[
+                Center(child: const _BrandMark()),
+                const SizedBox(height: 28),
+              ],
+              Text(
+                signup
+                    ? context.tr('createAccount')
+                    : context.tr('welcomeBack'),
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.headlineLarge,
               ),
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 460),
+              const SizedBox(height: 8),
+              Text(
+                signup
+                    ? context.tr('signupSubtitle')
+                    : context.tr('loginSubtitle'),
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  height: 1.5,
+                ),
+              ),
+              const SizedBox(height: 30),
+              Form(
+                key: formKey,
                 child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    if (!wide) ...[
-                      Center(child: const _BrandMark()),
-                      const SizedBox(height: 28),
+                    if (signup) ...[
+                      TextFormField(
+                        controller: name,
+                        textCapitalization: TextCapitalization.words,
+                        textInputAction: TextInputAction.next,
+                        validator: (value) =>
+                            value == null || value.trim().isEmpty
+                            ? context.tr('enterFullName')
+                            : null,
+                        decoration: InputDecoration(
+                          labelText: context.tr('fullName'),
+                          prefixIcon: const Icon(Icons.person_outline_rounded),
+                        ),
+                      ),
+                      const SizedBox(height: 16),
                     ],
-                    Text(
-                      signup
-                          ? context.tr('createAccount')
-                          : context.tr('welcomeBack'),
-                      textAlign: TextAlign.center,
-                      style: Theme.of(context).textTheme.headlineLarge,
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      signup
-                          ? context.tr('signupSubtitle')
-                          : context.tr('loginSubtitle'),
-                      textAlign: TextAlign.center,
-                      style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
-                        height: 1.5,
+                    TextFormField(
+                      controller: email,
+                      keyboardType: TextInputType.emailAddress,
+                      textInputAction: TextInputAction.next,
+                      autofillHints: const [AutofillHints.email],
+                      validator: _validateEmail,
+                      decoration: InputDecoration(
+                        labelText: context.tr('emailAddress'),
+                        prefixIcon: const Icon(Icons.mail_outline_rounded),
                       ),
                     ),
-                    const SizedBox(height: 30),
-                    Form(
-                      key: formKey,
-                      child: Column(
-                        children: [
-                          if (signup) ...[
-                            TextFormField(
-                              controller: name,
-                              textCapitalization: TextCapitalization.words,
-                              textInputAction: TextInputAction.next,
-                              validator: (value) =>
-                                  value == null || value.trim().isEmpty
-                                  ? context.tr('enterFullName')
-                                  : null,
-                              decoration: InputDecoration(
-                                labelText: context.tr('fullName'),
-                                prefixIcon: const Icon(
-                                  Icons.person_outline_rounded,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(height: 16),
-                          ],
-                          TextFormField(
-                            controller: email,
-                            keyboardType: TextInputType.emailAddress,
-                            textInputAction: TextInputAction.next,
-                            autofillHints: const [AutofillHints.email],
-                            validator: _validateEmail,
-                            decoration: InputDecoration(
-                              labelText: context.tr('emailAddress'),
-                              prefixIcon: const Icon(
-                                Icons.mail_outline_rounded,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 16),
-                          TextFormField(
-                            controller: password,
-                            obscureText: !showPassword,
-                            textInputAction: signup
-                                ? TextInputAction.next
-                                : TextInputAction.done,
-                            autofillHints: [
-                              signup
-                                  ? AutofillHints.newPassword
-                                  : AutofillHints.password,
-                            ],
-                            validator: _validatePassword,
-                            onFieldSubmitted: (_) => signup ? null : submit(),
-                            decoration: InputDecoration(
-                              labelText: context.tr('password'),
-                              prefixIcon: const Icon(
-                                Icons.lock_outline_rounded,
-                              ),
-                              suffixIcon: IconButton(
-                                tooltip: showPassword
-                                    ? context.tr('hidePassword')
-                                    : context.tr('showPassword'),
-                                onPressed: () => setState(
-                                  () => showPassword = !showPassword,
-                                ),
-                                icon: Icon(
-                                  showPassword
-                                      ? Icons.visibility_off_outlined
-                                      : Icons.visibility_outlined,
-                                ),
-                              ),
-                            ),
-                          ),
-                          if (signup) ...[
-                            const SizedBox(height: 16),
-                            TextFormField(
-                              controller: confirmPassword,
-                              obscureText: !showConfirmPassword,
-                              textInputAction: TextInputAction.done,
-                              validator: (value) => value != password.text
-                                  ? context.tr('passwordsNoMatch')
-                                  : null,
-                              onFieldSubmitted: (_) => submit(),
-                              decoration: InputDecoration(
-                                labelText: context.tr('confirmPassword'),
-                                prefixIcon: const Icon(
-                                  Icons.lock_outline_rounded,
-                                ),
-                                suffixIcon: IconButton(
-                                  tooltip: showConfirmPassword
-                                      ? context.tr('hidePassword')
-                                      : context.tr('showPassword'),
-                                  onPressed: () => setState(
-                                    () => showConfirmPassword =
-                                        !showConfirmPassword,
-                                  ),
-                                  icon: Icon(
-                                    showConfirmPassword
-                                        ? Icons.visibility_off_outlined
-                                        : Icons.visibility_outlined,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                    if (!signup)
-                      Align(
-                        alignment: Alignment.centerRight,
-                        child: TextButton(
-                          onPressed: busy ? null : resetPassword,
-                          child: Text(context.tr('forgotPassword')),
-                        ),
-                      )
-                    else
-                      const SizedBox(height: 10),
-                    if (widget.startupError != null ||
-                        error != null ||
-                        Firebase.apps.isEmpty)
-                      _ErrorMessage(
-                        message:
-                            error ??
-                            widget.startupError ??
-                            context.tr('firebaseUnavailable'),
-                      ),
-                    const SizedBox(height: 12),
-                    SizedBox(
-                      height: 56,
-                      child: FilledButton(
-                        onPressed: busy ? null : submit,
-                        child: busy
-                            ? const SizedBox(
-                                width: 22,
-                                height: 22,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: Colors.white,
-                                ),
-                              )
-                            : Text(
-                                signup
-                                    ? context.tr('createAccount')
-                                    : context.tr('signIn'),
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-                    SizedBox(
-                      height: 54,
-                      child: OutlinedButton.icon(
-                        onPressed: busy ? null : continueAsGuest,
-                        icon: const Icon(Icons.explore_outlined),
-                        label: Text(context.tr('continueAsGuest')),
-                      ),
-                    ),
-                    const SizedBox(height: 24),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Flexible(
-                          child: Text(
-                            signup
-                                ? context.tr('alreadyHaveAccount')
-                                : context.tr('newToApp'),
-                            style: TextStyle(
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .onSurfaceVariant,
-                            ),
-                          ),
-                        ),
-                        TextButton(
-                          onPressed: busy ? null : _switchMode,
-                          child: Text(
-                            signup
-                                ? context.tr('signIn')
-                                : context.tr('createAccount'),
-                          ),
-                        ),
+                    const SizedBox(height: 16),
+                    TextFormField(
+                      controller: password,
+                      obscureText: !showPassword,
+                      textInputAction: signup
+                          ? TextInputAction.next
+                          : TextInputAction.done,
+                      autofillHints: [
+                        signup
+                            ? AutofillHints.newPassword
+                            : AutofillHints.password,
                       ],
+                      validator: _validatePassword,
+                      onFieldSubmitted: (_) => signup ? null : submit(),
+                      decoration: InputDecoration(
+                        labelText: context.tr('password'),
+                        prefixIcon: const Icon(Icons.lock_outline_rounded),
+                        suffixIcon: IconButton(
+                          tooltip: showPassword
+                              ? context.tr('hidePassword')
+                              : context.tr('showPassword'),
+                          onPressed: () =>
+                              setState(() => showPassword = !showPassword),
+                          icon: Icon(
+                            showPassword
+                                ? Icons.visibility_off_outlined
+                                : Icons.visibility_outlined,
+                          ),
+                        ),
+                      ),
                     ),
-                    if (!wide) ...[
-                      const SizedBox(height: 20),
-                      const _TrustNote(),
+                    if (signup) ...[
+                      const SizedBox(height: 16),
+                      TextFormField(
+                        controller: confirmPassword,
+                        obscureText: !showConfirmPassword,
+                        textInputAction: TextInputAction.done,
+                        validator: (value) => value != password.text
+                            ? context.tr('passwordsNoMatch')
+                            : null,
+                        onFieldSubmitted: (_) => submit(),
+                        decoration: InputDecoration(
+                          labelText: context.tr('confirmPassword'),
+                          prefixIcon: const Icon(Icons.lock_outline_rounded),
+                          suffixIcon: IconButton(
+                            tooltip: showConfirmPassword
+                                ? context.tr('hidePassword')
+                                : context.tr('showPassword'),
+                            onPressed: () => setState(
+                              () => showConfirmPassword = !showConfirmPassword,
+                            ),
+                            icon: Icon(
+                              showConfirmPassword
+                                  ? Icons.visibility_off_outlined
+                                  : Icons.visibility_outlined,
+                            ),
+                          ),
+                        ),
+                      ),
                     ],
                   ],
                 ),
               ),
-            ),
+              if (!signup)
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton(
+                    onPressed: busy ? null : resetPassword,
+                    child: Text(context.tr('forgotPassword')),
+                  ),
+                )
+              else
+                const SizedBox(height: 10),
+              if (widget.startupError != null ||
+                  error != null ||
+                  Firebase.apps.isEmpty)
+                _ErrorMessage(
+                  message:
+                      error ??
+                      widget.startupError ??
+                      context.tr('firebaseUnavailable'),
+                ),
+              const SizedBox(height: 12),
+              SizedBox(
+                height: 56,
+                child: FilledButton(
+                  onPressed: busy ? null : submit,
+                  child: busy
+                      ? const SizedBox(
+                          width: 22,
+                          height: 22,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : Text(
+                          signup
+                              ? context.tr('createAccount')
+                              : context.tr('signIn'),
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              SizedBox(
+                height: 54,
+                child: OutlinedButton.icon(
+                  onPressed: busy ? null : continueAsGuest,
+                  icon: const Icon(Icons.explore_outlined),
+                  label: Text(context.tr('continueAsGuest')),
+                ),
+              ),
+              const SizedBox(height: 24),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Flexible(
+                    child: Text(
+                      signup
+                          ? context.tr('alreadyHaveAccount')
+                          : context.tr('newToApp'),
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: busy ? null : _switchMode,
+                    child: Text(
+                      signup
+                          ? context.tr('signIn')
+                          : context.tr('createAccount'),
+                    ),
+                  ),
+                ],
+              ),
+              if (!wide) ...[const SizedBox(height: 20), const _TrustNote()],
+            ],
           ),
         ),
       ),
@@ -658,18 +574,19 @@ class _ErrorMessage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     return Container(
       width: double.infinity,
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: const Color(0xFFFFF1F0),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: const Color(0xFFF9D1CE)),
+        color: colors.errorContainer,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: colors.error.withValues(alpha: 0.22)),
       ),
       child: Text(
         message,
-        style: const TextStyle(color: Color(0xFFB42318), height: 1.4),
+        style: TextStyle(color: colors.onErrorContainer, height: 1.4),
       ),
     );
   }

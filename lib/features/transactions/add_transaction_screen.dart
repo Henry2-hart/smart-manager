@@ -22,6 +22,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
   TimeOfDay time = TimeOfDay.now();
   String category = 'Fare collection';
   String payment = 'Cash';
+  bool _saving = false;
 
   static const incomeCategories = [
     'Fare collection',
@@ -40,7 +41,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
   static const paymentMethods = ['Cash', 'Mobile money', 'Bank', 'Card'];
 
   Future<void> save() async {
-    if (!formKey.currentState!.validate()) return;
+    if (_saving || !formKey.currentState!.validate()) return;
     final recordDate = DateTime(
       date.year,
       date.month,
@@ -48,20 +49,39 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
       time.hour,
       time.minute,
     );
-    await LocalFinancialStore().save(
-      FinancialTransaction(
-        id: DateTime.now().microsecondsSinceEpoch.toString(),
-        kind: widget.kind,
-        amount: double.parse(amount.text.replaceAll(',', '').trim()),
-        date: recordDate,
-        category: category,
-        busId: bus.text.trim(),
-        paymentMethod: payment,
-        description: description.text.trim(),
-      ),
-    );
-    if (!mounted) return;
-    Navigator.of(context).pop(true);
+    setState(() => _saving = true);
+    try {
+      await LocalFinancialStore().save(
+        FinancialTransaction(
+          id: DateTime.now().microsecondsSinceEpoch.toString(),
+          kind: widget.kind,
+          amount: double.parse(amount.text.replaceAll(',', '').trim()),
+          date: recordDate,
+          category: category,
+          busId: bus.text.trim(),
+          paymentMethod: payment,
+          description: description.text.trim(),
+        ),
+      );
+      if (!mounted) return;
+      Navigator.of(context).pop(true);
+    } catch (error) {
+      debugPrint('Transaction could not be saved: $error');
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(context.tr('transactionSaveFailed'))),
+      );
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  void dispose() {
+    amount.dispose();
+    bus.dispose();
+    description.dispose();
+    super.dispose();
   }
 
   @override
@@ -86,7 +106,9 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
           children: [
             TextFormField(
               controller: amount,
-              keyboardType: TextInputType.number,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
               validator: (value) {
                 if (value == null || value.trim().isEmpty) {
                   return context.tr('enterAmount');
@@ -115,7 +137,9 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                     ),
                   )
                   .toList(),
-              onChanged: (value) => setState(() => category = value!),
+              onChanged: (value) {
+                if (value != null) setState(() => category = value);
+              },
               decoration: InputDecoration(
                 labelText: context.tr('category'),
                 prefixIcon: const Icon(Icons.category_outlined),
@@ -143,7 +167,9 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                     ),
                   )
                   .toList(),
-              onChanged: (value) => setState(() => payment = value!),
+              onChanged: (value) {
+                if (value != null) setState(() => payment = value);
+              },
               decoration: InputDecoration(
                 labelText: context.tr('paymentMethod'),
                 prefixIcon: const Icon(Icons.account_balance_wallet_outlined),
@@ -196,8 +222,17 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
             SizedBox(
               height: 54,
               child: FilledButton(
-                onPressed: save,
-                child: Text(context.tr('saveTransaction')),
+                onPressed: _saving ? null : save,
+                child: _saving
+                    ? const SizedBox(
+                        width: 22,
+                        height: 22,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      )
+                    : Text(context.tr('saveTransaction')),
               ),
             ),
           ],

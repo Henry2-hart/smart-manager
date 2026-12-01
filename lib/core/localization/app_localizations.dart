@@ -177,6 +177,16 @@ class AppLocalizations {
     'noTransactionsPeriod': 'No transactions in this period',
     'startupFailed': 'Smart Manager could not start. Please try again.',
     'signOutFailed': 'Could not sign out. Please try again.',
+    'tryAgain': 'Try again',
+    'dataLoadFailed': 'We could not load your data. Please try again.',
+    'transactionSaveFailed':
+        'Could not save this transaction. Please try again.',
+    'transactionDeleteFailed':
+        'Could not delete this transaction. Please try again.',
+    'reportActionFailed':
+        'This report action could not be completed. Please try again.',
+    'busUpdateFailed': 'Could not update your fleet. Please try again.',
+    'onboardingSaveFailed': 'Your choice could not be saved. Please try again.',
     'guestLocalNotice': 'You are continuing as a guest. Your data will be saved on this device, not in the cloud.',
     'goodMorningDate': 'Good morning',
   };
@@ -343,6 +353,18 @@ class AppLocalizations {
     'noTransactionsPeriod': 'Hakuna miamala katika kipindi hiki',
     'startupFailed': 'Smart Manager imeshindwa kuanza. Jaribu tena.',
     'signOutFailed': 'Imeshindwa kutoka. Jaribu tena.',
+    'tryAgain': 'Jaribu tena',
+    'dataLoadFailed': 'Imeshindwa kupakia taarifa zako. Tafadhali jaribu tena.',
+    'transactionSaveFailed':
+        'Imeshindwa kuhifadhi muamala huu. Tafadhali jaribu tena.',
+    'transactionDeleteFailed':
+        'Imeshindwa kufuta muamala huu. Tafadhali jaribu tena.',
+    'reportActionFailed':
+        'Imeshindwa kukamilisha ripoti hii. Tafadhali jaribu tena.',
+    'busUpdateFailed':
+        'Imeshindwa kusasisha mabasi yako. Tafadhali jaribu tena.',
+    'onboardingSaveFailed':
+        'Chaguo lako halijahifadhiwa. Tafadhali jaribu tena.',
     'guestLocalNotice': 'Unaendelea kama mgeni. Taarifa zako zitahifadhiwa kwenye kifaa hiki, si kwenye wingu.',
     'goodMorningDate': 'Habari za asubuhi',
   };
@@ -418,7 +440,11 @@ class AppLanguageController extends ChangeNotifier {
     }
     if (_locale == locale) return;
 
-    await _preferences.setString('language_code', locale.languageCode);
+    final saved = await _preferences.setString(
+      'language_code',
+      locale.languageCode,
+    );
+    if (!saved) throw StateError('Language preference could not be saved.');
     _locale = locale;
     notifyListeners();
   }

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
@@ -8,6 +10,7 @@ import '../../core/localization/app_localizations.dart';
 import '../../core/models/financial_transaction.dart';
 import '../../core/premium/premium_service.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/error_state.dart';
 import '../../core/widgets/summary_card.dart';
 import '../auth/auth_screen.dart';
 import '../premium/premium_screen.dart';
@@ -27,6 +30,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   DateTime selectedDate = DateTime.now();
   List<FinancialTransaction> transactions = [];
   bool loading = true;
+  bool _loadFailed = false;
   late PremiumService _premium;
   bool _premiumAttached = false;
 
@@ -56,12 +60,28 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Future<void> load() async {
-    final values = await store.getTransactions();
-    if (!mounted) return;
-    setState(() {
-      transactions = values;
-      loading = false;
-    });
+    if (mounted && transactions.isEmpty) {
+      setState(() {
+        loading = true;
+        _loadFailed = false;
+      });
+    }
+    try {
+      final values = await store.getTransactions();
+      if (!mounted) return;
+      setState(() {
+        transactions = values;
+        loading = false;
+        _loadFailed = false;
+      });
+    } catch (error) {
+      debugPrint('Dashboard transactions could not be loaded: $error');
+      if (!mounted) return;
+      setState(() {
+        loading = false;
+        _loadFailed = true;
+      });
+    }
   }
 
   bool sameDay(DateTime a, DateTime b) =>
@@ -117,7 +137,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Future<void> _addTransaction(TransactionKind kind) async {
-    final saved = await Navigator.of(context).push<bool>(
+    await Navigator.of(context).push<bool>(
       MaterialPageRoute(builder: (_) => AddTransactionScreen(kind: kind)),
     );
     await load();
@@ -264,127 +284,142 @@ class _DashboardScreenState extends State<DashboardScreen> {
           const SizedBox(width: 16),
         ],
       ),
-      body: RefreshIndicator(
-        onRefresh: load,
-        child: loading
-            ? const Center(child: CircularProgressIndicator())
-            : ListView(
-                padding: const EdgeInsets.all(16),
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: SummaryCard(
-                          title: context.tr('income'),
-                          value: currency.format(income),
-                          icon: Icons.arrow_downward_rounded,
-                          color: AppTheme.emerald,
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: SummaryCard(
-                          title: context.tr('expenses'),
-                          value: currency.format(expense),
-                          icon: Icons.arrow_upward_rounded,
-                          color: AppTheme.gold,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  Container(
-                    width: double.infinity,
-                    decoration: BoxDecoration(
-                      gradient: const LinearGradient(
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                        colors: [AppTheme.deepGreen, AppTheme.emerald],
-                      ),
-                      borderRadius: BorderRadius.circular(22),
-                      boxShadow: [
-                        BoxShadow(
-                          color: AppTheme.deepGreen.withValues(alpha: 0.18),
-                          blurRadius: 20,
-                          offset: const Offset(0, 8),
-                        ),
-                      ],
-                    ),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(22),
-                      child: Stack(
-                        children: [
-                          Positioned(
-                            right: -14,
-                            bottom: -24,
-                            child: Icon(
-                              Icons.auto_graph_rounded,
-                              size: 132,
-                              color: Colors.white.withValues(alpha: 0.07),
+      body: _loadFailed
+          ? ErrorState(
+              message: context.tr('dataLoadFailed'),
+              retryLabel: context.tr('tryAgain'),
+              onRetry: () => unawaited(load()),
+            )
+          : RefreshIndicator(
+              onRefresh: load,
+              child: loading
+                  ? const Center(child: CircularProgressIndicator())
+                  : ListView(
+                      padding: const EdgeInsets.all(16),
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: SummaryCard(
+                                title: context.tr('income'),
+                                value: currency.format(income),
+                                icon: Icons.arrow_downward_rounded,
+                                color: AppTheme.emerald,
+                              ),
                             ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: SummaryCard(
+                                title: context.tr('expenses'),
+                                value: currency.format(expense),
+                                icon: Icons.arrow_upward_rounded,
+                                color: AppTheme.gold,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        Container(
+                          width: double.infinity,
+                          decoration: BoxDecoration(
+                            gradient: const LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: [AppTheme.deepGreen, AppTheme.emerald],
+                            ),
+                            borderRadius: BorderRadius.circular(22),
+                            boxShadow: [
+                              BoxShadow(
+                                color: AppTheme.deepGreen.withValues(
+                                  alpha: 0.18,
+                                ),
+                                blurRadius: 20,
+                                offset: const Offset(0, 8),
+                              ),
+                            ],
                           ),
-                          Padding(
-                            padding: const EdgeInsets.all(20),
-                            child: Row(
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(22),
+                            child: Stack(
                               children: [
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        context.tr('netProfit'),
-                                        style: TextStyle(
-                                          color: Colors.white.withValues(
-                                            alpha: 0.78,
-                                          ),
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.w600,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 7),
-                                      Text(
-                                        currency.format(income - expense),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(
-                                          color: Colors.white,
-                                          fontSize: 25,
-                                          fontWeight: FontWeight.w800,
-                                          letterSpacing: -0.4,
-                                        ),
-                                      ),
-                                    ],
+                                Positioned(
+                                  right: -14,
+                                  bottom: -24,
+                                  child: Icon(
+                                    Icons.auto_graph_rounded,
+                                    size: 132,
+                                    color: Colors.white.withValues(alpha: 0.07),
                                   ),
                                 ),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 11,
-                                    vertical: 9,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: Colors.white.withValues(alpha: 0.13),
-                                    borderRadius: BorderRadius.circular(14),
-                                    border: Border.all(
-                                      color: Colors.white.withValues(
-                                        alpha: 0.12,
-                                      ),
-                                    ),
-                                  ),
+                                Padding(
+                                  padding: const EdgeInsets.all(20),
                                   child: Row(
                                     children: [
-                                      const Icon(
-                                        Icons.shield_outlined,
-                                        color: Colors.white,
-                                        size: 17,
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              context.tr('netProfit'),
+                                              style: TextStyle(
+                                                color: Colors.white.withValues(
+                                                  alpha: 0.78,
+                                                ),
+                                                fontSize: 13,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                            ),
+                                            const SizedBox(height: 7),
+                                            Text(
+                                              currency.format(income - expense),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(
+                                                color: Colors.white,
+                                                fontSize: 25,
+                                                fontWeight: FontWeight.w800,
+                                                letterSpacing: -0.4,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
                                       ),
-                                      const SizedBox(width: 6),
-                                      Text(
-                                        context.tr('onDevice'),
-                                        style: const TextStyle(
-                                          color: Colors.white,
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.w600,
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 11,
+                                          vertical: 9,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: Colors.white.withValues(
+                                            alpha: 0.13,
+                                          ),
+                                          borderRadius: BorderRadius.circular(
+                                            14,
+                                          ),
+                                          border: Border.all(
+                                            color: Colors.white.withValues(
+                                              alpha: 0.12,
+                                            ),
+                                          ),
+                                        ),
+                                        child: Row(
+                                          children: [
+                                            const Icon(
+                                              Icons.shield_outlined,
+                                              color: Colors.white,
+                                              size: 17,
+                                            ),
+                                            const SizedBox(width: 6),
+                                            Text(
+                                              context.tr('onDevice'),
+                                              style: const TextStyle(
+                                                color: Colors.white,
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                            ),
+                                          ],
                                         ),
                                       ),
                                     ],
@@ -393,91 +428,90 @@ class _DashboardScreenState extends State<DashboardScreen> {
                               ],
                             ),
                           ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 20),
-                  Text(
-                    context.tr('quickActions'),
-                    style: const TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  GridView.count(
-                    crossAxisCount: 2,
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    mainAxisSpacing: 12,
-                    crossAxisSpacing: 12,
-                    childAspectRatio: 1.55,
-                    children: [
-                      _ActionButton(
-                        label: context.tr('recordIncome'),
-                        icon: Icons.add_card_rounded,
-                        color: AppTheme.emerald,
-                        onTap: () => _addTransaction(TransactionKind.income),
-                      ),
-                      _ActionButton(
-                        label: context.tr('recordExpense'),
-                        icon: Icons.receipt_long_outlined,
-                        color: AppTheme.gold,
-                        onTap: () => _addTransaction(TransactionKind.expense),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 20),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        context.tr('recentTransactions'),
-                        style: TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w800,
                         ),
-                      ),
-                      TextButton(
-                        onPressed: () => Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (_) => const TransactionsScreen(),
+                        const SizedBox(height: 20),
+                        Text(
+                          context.tr('quickActions'),
+                          style: const TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w800,
                           ),
                         ),
-                        child: Text(context.tr('viewAll')),
-                      ),
-                    ],
-                  ),
-                  if (dayTransactions.isEmpty)
-                    Container(
-                      padding: const EdgeInsets.all(24),
-                      decoration: BoxDecoration(
-                        color: colors.surface,
-                        borderRadius: BorderRadius.circular(18),
-                        border: Border.all(color: colors.outlineVariant),
-                      ),
-                      child: Column(
-                        children: [
-                          Icon(Icons.receipt_long_outlined, size: 40),
-                          SizedBox(height: 8),
-                          Text(context.tr('noTransactionsForDate')),
-                        ],
-                      ),
-                    )
-                  else
-                    ...dayTransactions
-                        .take(5)
-                        .map(
-                          (transaction) => _TransactionTile(
-                            transaction: transaction,
-                            currency: currency,
-                            locale: dateLocale,
-                          ),
+                        const SizedBox(height: 12),
+                        GridView.count(
+                          crossAxisCount: 2,
+                          shrinkWrap: true,
+                          physics: const NeverScrollableScrollPhysics(),
+                          mainAxisSpacing: 12,
+                          crossAxisSpacing: 12,
+                          childAspectRatio: 1.55,
+                          children: [
+                            _ActionButton(
+                              label: context.tr('recordIncome'),
+                              icon: Icons.add_card_rounded,
+                              color: AppTheme.emerald,
+                              onTap: () =>
+                                  _addTransaction(TransactionKind.income),
+                            ),
+                            _ActionButton(
+                              label: context.tr('recordExpense'),
+                              icon: Icons.receipt_long_outlined,
+                              color: AppTheme.gold,
+                              onTap: () =>
+                                  _addTransaction(TransactionKind.expense),
+                            ),
+                          ],
                         ),
-                ],
-              ),
-      ),
+                        const SizedBox(height: 20),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              context.tr('recentTransactions'),
+                              style: TextStyle(
+                                fontSize: 17,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            TextButton(
+                              onPressed: () => Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) => const TransactionsScreen(),
+                                ),
+                              ),
+                              child: Text(context.tr('viewAll')),
+                            ),
+                          ],
+                        ),
+                        if (dayTransactions.isEmpty)
+                          Container(
+                            padding: const EdgeInsets.all(24),
+                            decoration: BoxDecoration(
+                              color: colors.surface,
+                              borderRadius: BorderRadius.circular(18),
+                              border: Border.all(color: colors.outlineVariant),
+                            ),
+                            child: Column(
+                              children: [
+                                Icon(Icons.receipt_long_outlined, size: 40),
+                                SizedBox(height: 8),
+                                Text(context.tr('noTransactionsForDate')),
+                              ],
+                            ),
+                          )
+                        else
+                          ...dayTransactions
+                              .take(5)
+                              .map(
+                                (transaction) => _TransactionTile(
+                                  transaction: transaction,
+                                  currency: currency,
+                                  locale: dateLocale,
+                                ),
+                              ),
+                      ],
+                    ),
+            ),
     );
   }
 }
@@ -803,24 +837,41 @@ class _ActionButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(18),
       child: Container(
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.10),
+          color: colors.surface,
           borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: colors.outlineVariant),
         ),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
+        child: Row(
           children: [
-            Icon(icon, color: color),
-            const SizedBox(height: 8),
-            Text(
-              label,
-              style: TextStyle(color: color, fontWeight: FontWeight.w700),
+            Container(
+              width: 42,
+              height: 42,
+              decoration: BoxDecoration(
+                color: color.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Icon(icon, color: color),
             ),
+            const SizedBox(width: 11),
+            Expanded(
+              child: Text(
+                label,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                  color: colors.onSurface,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+            Icon(Icons.arrow_forward_rounded, size: 18, color: colors.outline),
           ],
         ),
       ),
@@ -847,7 +898,7 @@ class _TransactionTile extends StatelessWidget {
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: colors.surface,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(16),
         border: Border.all(color: colors.outlineVariant),
       ),
       child: Row(

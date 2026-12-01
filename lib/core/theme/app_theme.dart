@@ -38,6 +38,7 @@ class AppTheme {
         backgroundColor: background,
         foregroundColor: Color(0xFFEAF0F4),
         elevation: 0,
+        scrolledUnderElevation: 0,
         centerTitle: false,
       ),
       cardTheme: CardThemeData(
@@ -86,6 +87,19 @@ class AppTheme {
           ),
           minimumSize: const Size(0, 50),
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+        ),
+      ),
+      navigationBarTheme: NavigationBarThemeData(
+        backgroundColor: surfaceDark,
+        indicatorColor: const Color(0xFF4AC69A).withValues(alpha: 0.16),
+        labelTextStyle: WidgetStateProperty.resolveWith(
+          (states) => TextStyle(
+            color: states.contains(WidgetState.selected)
+                ? const Color(0xFF4AC69A)
+                : const Color(0xFFA8B7C2),
+            fontSize: 12,
+            fontWeight: FontWeight.w700,
+          ),
         ),
       ),
       snackBarTheme: SnackBarThemeData(
@@ -151,6 +165,7 @@ class AppTheme {
         backgroundColor: surface,
         foregroundColor: charcoal,
         elevation: 0,
+        scrolledUnderElevation: 0,
         centerTitle: false,
         titleTextStyle: TextStyle(
           color: charcoal,
@@ -231,7 +246,15 @@ class AppTheme {
         behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       ),
-      dividerTheme: const DividerThemeData(space: 1, thickness: 1),
+      dividerTheme: const DividerThemeData(space: 1, thickness: 1, color: line),
+      listTileTheme: ListTileThemeData(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        iconColor: muted,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+      ),
+      progressIndicatorTheme: const ProgressIndicatorThemeData(
+        linearTrackColor: line,
+      ),
     );
   }
 }
@@ -257,7 +280,8 @@ class AppThemeController extends ChangeNotifier {
     _isDark = value;
     notifyListeners();
     try {
-      await _preferences.setBool(preferenceKey, value);
+      final saved = await _preferences.setBool(preferenceKey, value);
+      if (!saved) throw StateError('Theme preference could not be saved.');
     } catch (_) {
       _isDark = previous;
       notifyListeners();

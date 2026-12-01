@@ -82,7 +82,6 @@ class _SmartManagerAppState extends State<SmartManagerApp> {
   }
 
   Future<Widget> _getStartScreen() async {
-    await Future<void>.delayed(const Duration(seconds: 3));
     final preferences = await SharedPreferences.getInstance();
     final onboardingComplete =
         preferences.getBool('onboarding_complete') ?? false;
@@ -90,6 +89,10 @@ class _SmartManagerAppState extends State<SmartManagerApp> {
       return OnboardingScreen(firebaseError: widget.firebaseError);
     }
     return AuthGate(startupError: widget.firebaseError);
+  }
+
+  void _retryStartup() {
+    setState(() => startScreen = _getStartScreen());
   }
 
   @override
@@ -127,12 +130,32 @@ class _SmartManagerAppState extends State<SmartManagerApp> {
             builder: (context, snapshot) {
               if (snapshot.hasError) {
                 return Scaffold(
-                  body: Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(24),
-                      child: Text(
-                        context.tr('startupFailed'),
-                        textAlign: TextAlign.center,
+                  body: SafeArea(
+                    child: Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(32),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.error_outline_rounded,
+                              size: 48,
+                              color: Theme.of(context).colorScheme.error,
+                            ),
+                            const SizedBox(height: 16),
+                            Text(
+                              context.tr('startupFailed'),
+                              textAlign: TextAlign.center,
+                              style: Theme.of(context).textTheme.titleLarge,
+                            ),
+                            const SizedBox(height: 20),
+                            FilledButton.icon(
+                              onPressed: _retryStartup,
+                              icon: const Icon(Icons.refresh_rounded),
+                              label: Text(context.tr('tryAgain')),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),

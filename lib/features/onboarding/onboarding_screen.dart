@@ -17,14 +17,28 @@ class OnboardingScreen extends StatefulWidget {
 class _OnboardingScreenState extends State<OnboardingScreen> {
   final controller = PageController();
   int index = 0;
+  bool _saving = false;
 
   Future<void> chooseLanguage(Locale locale) async {
-    await AppLanguageScope.of(context).setLocale(locale);
-    if (!mounted) return;
-    await controller.nextPage(
-      duration: const Duration(milliseconds: 560),
-      curve: Curves.easeInOutCubic,
-    );
+    if (_saving) return;
+    setState(() => _saving = true);
+    try {
+      await AppLanguageScope.of(context).setLocale(locale);
+      if (!mounted) return;
+      await controller.nextPage(
+        duration: const Duration(milliseconds: 560),
+        curve: Curves.easeInOutCubic,
+      );
+    } catch (error) {
+      debugPrint('Onboarding language could not be saved: $error');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(context.tr('onboardingSaveFailed'))),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
   }
 
   static const pages = [
@@ -44,19 +58,33 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       title: 'onboardingReportsTitle',
       subtitle: 'onboardingReportsBody',
       icon: Icons.description_rounded,
-      color: AppTheme.blue,
+      color: AppTheme.emerald,
     ),
   ];
 
   Future<void> finish() async {
-    final preferences = await SharedPreferences.getInstance();
-    await preferences.setBool('onboarding_complete', true);
-    if (!mounted) return;
-    Navigator.of(context).pushReplacement(
-      MaterialPageRoute(
-        builder: (_) => AuthGate(startupError: widget.firebaseError),
-      ),
-    );
+    if (_saving) return;
+    setState(() => _saving = true);
+    try {
+      final preferences = await SharedPreferences.getInstance();
+      final saved = await preferences.setBool('onboarding_complete', true);
+      if (!saved) throw StateError('Onboarding state could not be saved.');
+      if (!mounted) return;
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(
+          builder: (_) => AuthGate(startupError: widget.firebaseError),
+        ),
+      );
+    } catch (error) {
+      debugPrint('Onboarding could not be completed: $error');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(context.tr('onboardingSaveFailed'))),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
   }
 
   @override
@@ -78,7 +106,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                   : Align(
                       alignment: Alignment.centerRight,
                       child: TextButton(
-                        onPressed: finish,
+                        onPressed: _saving ? null : finish,
                         child: Text(context.tr('skip')),
                       ),
                     ),
@@ -93,7 +121,10 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                 onPageChanged: (value) => setState(() => index = value),
                 itemBuilder: (_, pageIndex) {
                   if (pageIndex == 0) {
-                    return _LanguageSelectionPage(onSelected: chooseLanguage);
+                    return _LanguageSelectionPage(
+                      onSelected: chooseLanguage,
+                      isSaving: _saving,
+                    );
                   }
                   final page = pages[pageIndex - 1];
                   return Padding(
@@ -190,6 +221,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                   height: 54,
                   child: FilledButton(
                     onPressed: () {
+                      if (_saving) return;
                       if (index == pages.length) {
                         finish();
                       } else {
@@ -217,9 +249,13 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
 }
 
 class _LanguageSelectionPage extends StatelessWidget {
-  const _LanguageSelectionPage({required this.onSelected});
+  const _LanguageSelectionPage({
+    required this.onSelected,
+    required this.isSaving,
+  });
 
   final ValueChanged<Locale> onSelected;
+  final bool isSaving;
 
   @override
   Widget build(BuildContext context) {
@@ -269,13 +305,17 @@ class _LanguageSelectionPage extends StatelessWidget {
                     _LanguageOption(
                       title: context.tr('english'),
                       subtitle: 'English',
-                      onTap: () => onSelected(const Locale('en')),
+                      onTap: isSaving
+                          ? null
+                          : () => onSelected(const Locale('en')),
                     ),
                     const SizedBox(height: 12),
                     _LanguageOption(
                       title: context.tr('swahili'),
                       subtitle: 'Kiswahili',
-                      onTap: () => onSelected(const Locale('sw')),
+                      onTap: isSaving
+                          ? null
+                          : () => onSelected(const Locale('sw')),
                     ),
                   ],
                 ),
@@ -297,7 +337,7 @@ class _LanguageOption extends StatelessWidget {
 
   final String title;
   final String subtitle;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
